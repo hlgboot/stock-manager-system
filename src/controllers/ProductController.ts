@@ -18,9 +18,9 @@ class ProductController {
                 sku,
                 description,
                 category,
-                quantity: Number(quantity),
-                minQuantity: Number(minQuantity),
-                price: Number(price),
+                quantity,
+                minQuantity,
+                price
                 }
             });
 
@@ -46,8 +46,8 @@ class ProductController {
     async readOne(req: Request, res: Response) {
         try {
             const { id } = req.params as { id: string };
+
             const product = await prisma.product.findUnique({ where: { id } });
-            
             if (!product) return res.status(404).json({ error: "Produto não encontrado." });
             
             return res.json(product);
@@ -60,14 +60,34 @@ class ProductController {
     async update(req: Request, res: Response) {
         try {
             const { id } = req.params as { id: string };
-            const data = req.body;
+            const { quantity, reason, ...data } = req.body;
 
-            const product = await prisma.product.update({
-                where: { id },
-                data
-            });
+            const existing = await prisma.product.findUnique({ where: { id } });
+            if (!existing) return res.status(404).json({ error: "Produto não encontrado." });
 
-            return res.json(product);
+            const dif = quantity - existing.quantity
+
+            const result = await prisma.$transaction(async (tx) => {
+                const product = await tx.product.update({
+                    where: { id },
+                    data: { quantity, ...data }
+                });
+
+                if (dif !== 0) {
+                    await tx.stockMovement.create({
+                        data: {
+                            productId: id,
+                            quantity: Math.abs(dif),
+                            type: dif > 0 ? 'IN' : 'OUT',
+                            reason: reason || "Ajuste manual de estoque"
+                        }
+                    });
+                }
+
+                return product;
+            })
+
+            return res.json(result);
 
         } catch (error) {
             return res.status(500).json({ error: "Erro ao atualizar produto." });
